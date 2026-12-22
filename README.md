@@ -115,7 +115,7 @@ Builds and releases pick it up on their own. The comments at the top of `boards.
 - Make sure the device is connected to WiFi
 - Verify the hostname/IP address is correct
 - Check that no firewall is blocking the connection
-- "Not enough space" or a too large firmware: the board needs a partition table with two app slots, see `board_build.partitions` in `boards.ini`
+- "The firmware does not fit into the app partition" during the build: choose a partition table with two larger app slots, see `board_build.partitions` in `boards.ini`. Clocks already in use keep their old table until they are flashed over USB
 
 ### Can't Find Device on Network
 - Check your router's connected devices list

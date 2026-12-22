@@ -38,16 +38,16 @@ void WebServerManager::handleClient() {
 void WebServerManager::setupRoutes() {
     // Static asset routes
     server.on("/css/common.css", [this]() {
-        server.send_P(200, "text/css", (const char*)common_css_start, ASSET_SIZE(common_css));
+        sendAsset("text/css", common_css_start, common_css_end);
     });
     server.on("/css/dark.css", [this]() {
-        server.send_P(200, "text/css", (const char*)dark_css_start, ASSET_SIZE(dark_css));
+        sendAsset("text/css", dark_css_start, dark_css_end);
     });
     server.on("/js/api.js", [this]() {
-        server.send_P(200, "application/javascript", (const char*)api_js_start, ASSET_SIZE(api_js));
+        sendAsset("application/javascript", api_js_start, api_js_end);
     });
     server.on("/js/utils.js", [this]() {
-        server.send_P(200, "application/javascript", (const char*)utils_js_start, ASSET_SIZE(utils_js));
+        sendAsset("application/javascript", utils_js_start, utils_js_end);
     });
 
     // Root page with status information
@@ -166,8 +166,13 @@ void WebServerManager::setupRoutes() {
     server.on("/cloud/disconnect", HTTP_POST, [this]() { handleCloudDisconnect(); });
 }
 
+void WebServerManager::sendAsset(const char* contentType, const uint8_t* start, const uint8_t* end) {
+    server.sendHeader("Content-Encoding", "gzip");
+    server.send_P(200, contentType, (const char*)start, end - start);
+}
+
 void WebServerManager::handleRoot() {
-    server.send_P(200, "text/html", (const char*)index_html_start, ASSET_SIZE(index_html));
+    sendAsset("text/html", index_html_start, index_html_end);
 }
 
 void WebServerManager::handleStatus() {
@@ -236,7 +241,7 @@ String WebServerManager::getStatusJSON() {
 
 // Time configuration handlers
 void WebServerManager::handleTimeConfig() {
-    server.send_P(200, "text/html", (const char*)time_html_start, ASSET_SIZE(time_html));
+    sendAsset("text/html", time_html_start, time_html_end);
 }
 
 void WebServerManager::handleTimeStatus() {
@@ -317,7 +322,7 @@ void WebServerManager::handleLEDStatus() {
 }
 
 void WebServerManager::handleLEDConfig() {
-    server.send_P(200, "text/html", (const char*)led_html_start, ASSET_SIZE(led_html));
+    sendAsset("text/html", led_html_start, led_html_end);
 }
 
 void WebServerManager::handleLEDTest() {
@@ -397,7 +402,7 @@ String WebServerManager::getLEDStatusJSON() {
 
 // LED mapping handlers
 void WebServerManager::handleLEDMapping() {
-    server.send_P(200, "text/html", (const char*)led_mapping_html_start, ASSET_SIZE(led_mapping_html));
+    sendAsset("text/html", led_mapping_html_start, led_mapping_html_end);
 }
 
 void WebServerManager::handleSetLEDMapping() {
@@ -463,7 +468,7 @@ void WebServerManager::handleSetRotation() {
 
 // Debug mode handlers
 void WebServerManager::handleDevPage() {
-    server.send_P(200, "text/html", (const char*)dev_html_start, ASSET_SIZE(dev_html));
+    sendAsset("text/html", dev_html_start, dev_html_end);
 }
 
 void WebServerManager::handleDevStatus() {
@@ -571,7 +576,7 @@ String WebServerManager::getDevStatusJSON() {
 
 // Birthday handlers
 void WebServerManager::handleBirthdayPage() {
-    server.send_P(200, "text/html", (const char*)birthdays_html_start, ASSET_SIZE(birthdays_html));
+    sendAsset("text/html", birthdays_html_start, birthdays_html_end);
 }
 
 void WebServerManager::handleBirthdayList() {
@@ -646,7 +651,7 @@ void WebServerManager::handleBirthdayMode() {
 
 // Cloud handlers
 void WebServerManager::handleCloudPage() {
-    server.send_P(200, "text/html", (const char*)cloud_html_start, ASSET_SIZE(cloud_html));
+    sendAsset("text/html", cloud_html_start, cloud_html_end);
 }
 
 void WebServerManager::handleCloudStatus() {
