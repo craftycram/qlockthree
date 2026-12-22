@@ -39,8 +39,8 @@ When you flash the firmware:
 Edit `include/config.h` and set your WiFi details directly:
 
 ```cpp
-const char* WIFI_SSID = "YOUR_WIFI_SSID";        // Replace with your WiFi network name
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"; // Replace with your WiFi password
+const char* WIFI_SSID = "";        // Replace with your WiFi network name
+const char* WIFI_PASSWORD = ""; // Replace with your WiFi password
 ```
 
 **Note**: The `config.h` file is excluded from git to keep your WiFi credentials secure.

@@ -1,4 +1,5 @@
 #include "led_controller.h"
+#include "config.h"
 
 LEDController::LEDController() :
     leds(nullptr),
@@ -71,7 +72,7 @@ void LEDController::begin(int pin, int numLedsCount, int brightnessValue) {
     Serial.println("DEBUG: LED mapping manager initialization complete");
     
     // Initialize FastLED with GRB color order (correct for your WS2812 strips)
-    FastLED.addLeds<WS2812, 0, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
+    FastLED.addLeds<WS2812, LED_DATA_PIN, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
     FastLED.setBrightness(brightness);
     
     // Clear all LEDs initially
@@ -620,7 +621,7 @@ void LEDController::setNumLeds(int count) {
         
         // Reinitialize FastLED with new count
         FastLED.clear();
-        FastLED.addLeds<WS2812, 0, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
+        FastLED.addLeds<WS2812, LED_DATA_PIN, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
         FastLED.setBrightness(brightness);
         
         clear();

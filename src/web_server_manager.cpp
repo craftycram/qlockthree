@@ -421,6 +421,10 @@ void WebServerManager::handleSetLEDMapping() {
                 ledController->setMapping(MappingType::MAPPING_110_GERMAN);
                 server.send(200, "text/plain", "Mapping changed to 110-LED German Layout");
                 break;
+            case 3:
+                ledController->setMapping(MappingType::MAPPING_69_GERMAN);
+                server.send(200, "text/plain", "Mapping changed to 69cm German");
+                break;
             default:
                 server.send(400, "text/plain", "Invalid mapping type");
                 return;
