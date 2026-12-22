@@ -12,8 +12,8 @@ class AutoUpdater {
 public:
     AutoUpdater();
     void begin(const char* githubRepo, const char* currentVersion, unsigned long checkInterval, LEDController* ledController = nullptr);
-    void checkForUpdates();
-    void checkForUpdates(bool force);
+    bool isCheckDue() const;  // Online, and check interval elapsed (or never checked)
+    void checkForUpdates();   // Only looks for a newer release, does not install it
     bool isUpdateAvailable() const { return updateAvailable; }
     String getLatestVersion() const { return latestVersion; }
     String getDownloadUrl() const { return downloadUrl; }

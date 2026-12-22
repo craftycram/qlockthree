@@ -1,4 +1,5 @@
 #include "auto_updater.h"
+#include "config.h"
 #include "led_controller.h"
 #include <Update.h>
 
@@ -16,132 +17,83 @@ void AutoUpdater::begin(const char* githubRepo, const char* currentVersion, unsi
     Serial.println("Current Version: " + this->currentVersion);
 }
 
-void AutoUpdater::checkForUpdates() {
-    checkForUpdates(false); // Call with force=false by default
+bool AutoUpdater::isCheckDue() const {
+    return WiFi.status() == WL_CONNECTED &&
+           (lastUpdateCheck == 0 || millis() - lastUpdateCheck >= updateCheckInterval);
 }
 
-void AutoUpdater::checkForUpdates(bool force) {
+void AutoUpdater::checkForUpdates() {
     if (WiFi.status() != WL_CONNECTED) {
         Serial.println("AUTO UPDATE DEBUG: WiFi not connected, skipping update check");
         return;
     }
     
-    // Check if enough time has passed (unless forced)
-    if (!force && millis() - lastUpdateCheck < updateCheckInterval) {
-        Serial.printf("AUTO UPDATE DEBUG: Update check interval not reached (last check %lu ms ago), skipping\n", 
-                     millis() - lastUpdateCheck);
-        return;
-    }
-    
-    Serial.println("AUTO UPDATE DEBUG: Starting update check...");
-    Serial.printf("AUTO UPDATE DEBUG: GitHub URL: %s\n", githubUpdateUrl.c_str());
+    Serial.printf("AUTO UPDATE DEBUG: Checking %s\n", githubUpdateUrl.c_str());
     lastUpdateCheck = millis();
+    updateAvailable = false;
+    downloadUrl = "";
     
     WiFiClientSecure client;
     client.setInsecure(); // Skip SSL certificate verification for GitHub API
     
     HTTPClient http;
-    bool beginSuccess = http.begin(client, githubUpdateUrl);
-    if (!beginSuccess) {
+    http.useHTTP10(true); // No chunked encoding, so the JSON can be parsed from the stream
+    if (!http.begin(client, githubUpdateUrl)) {
         Serial.println("AUTO UPDATE DEBUG: Failed to begin HTTP client");
         return;
     }
     
-    http.addHeader("User-Agent", "qlockthree-ESP32");
+    http.setUserAgent("qlockthree-ESP32");
     http.setTimeout(15000); // 15 second timeout
     
-    Serial.println("AUTO UPDATE DEBUG: Sending HTTP GET request...");
     int httpCode = http.GET();
-    Serial.printf("AUTO UPDATE DEBUG: HTTP response code: %d\n", httpCode);
-    
-    if (httpCode == HTTP_CODE_OK) {
-        String payload = http.getString();
-        Serial.printf("AUTO UPDATE DEBUG: Payload length: %d bytes\n", payload.length());
-        
-        if (payload.length() > 100) {
-            Serial.printf("AUTO UPDATE DEBUG: Payload preview: %s...\n", payload.substring(0, 100).c_str());
-        }
-        
-        // Parse JSON response
-        JsonDocument doc;
-        DeserializationError error = deserializeJson(doc, payload);
-        
-        if (!error) {
-            Serial.println("AUTO UPDATE DEBUG: JSON parsed successfully");
-            
-            if (doc.containsKey("tag_name")) {
-                latestVersion = doc["tag_name"].as<String>();
-                Serial.printf("AUTO UPDATE DEBUG: Found tag_name: %s\n", latestVersion.c_str());
-                
-                // Remove 'v' prefix if present
-                if (latestVersion.startsWith("v")) {
-                    latestVersion = latestVersion.substring(1);
-                    Serial.printf("AUTO UPDATE DEBUG: Removed 'v' prefix, version now: %s\n", latestVersion.c_str());
-                }
-                
-                Serial.print("Latest version: ");
-                Serial.println(latestVersion);
-                Serial.print("Current version: ");
-                Serial.println(currentVersion);
-                
-                // Compare versions
-                String comparison = compareVersions(currentVersion, latestVersion);
-                Serial.printf("AUTO UPDATE DEBUG: Version comparison result: %s\n", comparison.c_str());
-                
-                if (comparison == "outdated") {
-                    updateAvailable = true;
-                    Serial.println("AUTO UPDATE DEBUG: Update available, looking for assets...");
-                    
-                    // Find download URL for main firmware binary (not bootloader or partitions)
-                    JsonArray assets = doc["assets"];
-                    Serial.printf("AUTO UPDATE DEBUG: Found %d assets\n", assets.size());
-                    
-                    downloadUrl = "";
-                    for (JsonObject asset : assets) {
-                        String name = asset["name"].as<String>();
-                        Serial.printf("AUTO UPDATE DEBUG: Asset: %s\n", name.c_str());
-                        
-                        // Look specifically for the main firmware file, not bootloader or partitions
-                        if (name.startsWith("qlockthree-esp32c3-") && name.endsWith(".bin") && 
-                            name.indexOf("complete") == -1 && name.indexOf("bootloader") == -1 && name.indexOf("partition") == -1) {
-                            downloadUrl = asset["browser_download_url"].as<String>();
-                            Serial.printf("AUTO UPDATE DEBUG: Found firmware binary: %s\n", downloadUrl.c_str());
-                            break;
-                        }
-                    }
-                    
-                    if (downloadUrl.length() > 0) {
-                        Serial.println("Update available! Download URL: " + downloadUrl);
-                        
-                        // Automatically perform update
-                        performUpdate();
-                    } else {
-                        Serial.println("AUTO UPDATE DEBUG: No suitable firmware file found in assets");
-                        updateAvailable = false;
-                    }
-                    
-                } else {
-                    updateAvailable = false;
-                    Serial.println("Firmware is up to date");
-                }
-            } else {
-                Serial.println("AUTO UPDATE DEBUG: No 'tag_name' field found in JSON response");
-            }
-        } else {
-            Serial.printf("AUTO UPDATE DEBUG: Failed to parse JSON response: %s\n", error.c_str());
-            Serial.printf("AUTO UPDATE DEBUG: Raw payload: %s\n", payload.c_str());
-        }
-    } else if (httpCode > 0) {
-        Serial.printf("AUTO UPDATE DEBUG: HTTP GET failed with code: %d\n", httpCode);
-        String errorPayload = http.getString();
-        if (errorPayload.length() > 0) {
-            Serial.printf("AUTO UPDATE DEBUG: Error response: %s\n", errorPayload.c_str());
-        }
-    } else {
-        Serial.printf("AUTO UPDATE DEBUG: HTTP request failed: %s\n", http.errorToString(httpCode).c_str());
+    if (httpCode != HTTP_CODE_OK) {
+        Serial.printf("AUTO UPDATE DEBUG: HTTP request failed: %d %s\n", httpCode, http.errorToString(httpCode).c_str());
+        http.end();
+        return;
     }
     
+    // A release description is 15 KB and more, growing with every board. Keep only the
+    // fields we need instead of loading all of it into RAM.
+    JsonDocument filter;
+    filter["tag_name"] = true;
+    filter["assets"][0]["name"] = true;
+    filter["assets"][0]["browser_download_url"] = true;
+    
+    JsonDocument doc;
+    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
     http.end();
+    
+    if (error) {
+        Serial.printf("AUTO UPDATE DEBUG: Failed to parse JSON response: %s\n", error.c_str());
+        return;
+    }
+    
+    latestVersion = doc["tag_name"] | "";
+    if (latestVersion.startsWith("v")) {
+        latestVersion = latestVersion.substring(1);
+    }
+    Serial.printf("Current version: %s, latest version: %s\n", currentVersion.c_str(), latestVersion.c_str());
+    
+    if (latestVersion.length() == 0 || compareVersions(currentVersion, latestVersion) != "outdated") {
+        return;
+    }
+    
+    // Each board has its own firmware file in the release
+    const String firmwareName = "qlockthree-" QLOCK_BOARD "-" + latestVersion + ".bin";
+    for (JsonObject asset : doc["assets"].as<JsonArray>()) {
+        if (firmwareName == (asset["name"] | "")) {
+            downloadUrl = asset["browser_download_url"] | "";
+            break;
+        }
+    }
+    
+    updateAvailable = downloadUrl.length() > 0;
+    if (updateAvailable) {
+        Serial.println("Update available: " + downloadUrl);
+    } else {
+        Serial.println("Release has no firmware for this board: " + firmwareName);
+    }
 }
 
 bool AutoUpdater::performUpdate() {

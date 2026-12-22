@@ -113,7 +113,7 @@ void OTAManager::showOTAProgress(unsigned int progress, unsigned int total) {
 
     // Clear all LEDs first
     for (int i = 0; i < ledController->getNumLeds(); i++) {
-        ledController->setPixelThreadSafe(i, CRGB::Black);
+        ledController->setPixel(i, CRGB::Black);
     }
 
     // Light LEDs in sequence with cyan color to show progress (using transformed indices for rotation)
@@ -121,11 +121,11 @@ void OTAManager::showOTAProgress(unsigned int progress, unsigned int total) {
         int arrayIndex = mappingManager->getTransformedStartupLED(i);
 
         if (arrayIndex >= 0 && arrayIndex < ledController->getNumLeds()) {
-            ledController->setPixelThreadSafe(arrayIndex, CRGB::Cyan); // Cyan for OTA progress
+            ledController->setPixel(arrayIndex, CRGB::Cyan); // Cyan for OTA progress
         }
     }
     
-    ledController->showThreadSafe();
+    ledController->show();
     
     // Debug output every 10%
     static unsigned int lastPercent = 0;
@@ -148,10 +148,10 @@ void OTAManager::clearOTALEDs() {
     
     // Clear all LEDs
     for (int i = 0; i < ledController->getNumLeds(); i++) {
-        ledController->setPixelThreadSafe(i, CRGB::Black);
+        ledController->setPixel(i, CRGB::Black);
     }
     
-    ledController->showThreadSafe();
+    ledController->show();
 }
 
 void OTAManager::showOTAComplete() {
@@ -179,20 +179,20 @@ void OTAManager::showOTAComplete() {
         for (int i = 0; i < totalSequenceLEDs; i++) {
             int arrayIndex = mappingManager->getTransformedStartupLED(i);
             if (arrayIndex >= 0 && arrayIndex < ledController->getNumLeds()) {
-                ledController->setPixelThreadSafe(arrayIndex, CRGB::Green);
+                ledController->setPixel(arrayIndex, CRGB::Green);
             }
         }
-        ledController->showThreadSafe();
+        ledController->show();
         delay(300);
 
         // Turn off all LEDs
         for (int i = 0; i < totalSequenceLEDs; i++) {
             int arrayIndex = mappingManager->getTransformedStartupLED(i);
             if (arrayIndex >= 0 && arrayIndex < ledController->getNumLeds()) {
-                ledController->setPixelThreadSafe(arrayIndex, CRGB::Black);
+                ledController->setPixel(arrayIndex, CRGB::Black);
             }
         }
-        ledController->showThreadSafe();
+        ledController->show();
         delay(300);
     }
     

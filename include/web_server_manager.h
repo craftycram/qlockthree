@@ -38,6 +38,7 @@ private:
     void setupRoutes();
     
     // Route handlers
+    void sendAsset(const char* contentType, const uint8_t* start, const uint8_t* end);
     void handleRoot();
     void handleStatus();
     void handleCheckUpdate();

@@ -26,10 +26,35 @@ bool debugModeEnabled = false;
 int debugHour = 12;
 int debugMinute = 0;
 
+// Look for a newer release and install it. Restarts the device on success.
+static void checkAndInstallUpdate() {
+    ledController.setUpdateStatusLED(1); // Blue breathing - checking for updates
+    autoUpdater.checkForUpdates();
+    
+    if (autoUpdater.getLatestVersion().length() == 0) {
+        Serial.println("Update check failed - network or API error");
+        ledController.setUpdateStatusLED(4); // Red flashing - update error
+        return;
+    }
+    if (!autoUpdater.isUpdateAvailable()) {
+        ledController.setUpdateStatusLED(0); // Turn off update LED
+        return;
+    }
+    
+    ledController.setUpdateStatusLED(2); // Purple breathing - downloading update
+    LEDPattern previousPattern = ledController.getCurrentPattern();
+    ledController.showUpdateMode();
+    
+    if (!autoUpdater.performUpdate()) {
+        Serial.println("Update failed - continuing with current version");
+        ledController.setUpdateStatusLED(4); // Red flashing - update error
+        ledController.setPattern(previousPattern);
+    }
+}
+
 void setup() {
     // Initialize LED Controller FIRST to ensure threading starts immediately
-    // LED count will be set by the mapping manager during initialization
-    ledController.begin(LED_DATA_PIN, 125, LED_BRIGHTNESS); // Default count, will be updated by mapping
+    ledController.begin(LED_BRIGHTNESS);
     ledController.setSpeed(LED_ANIMATION_SPEED);
     
     // Initialize Serial Monitor after LED controller threading is ready
@@ -39,6 +64,7 @@ void setup() {
     Serial.println("Starting qlockthree with modular architecture...");
     
     // Print startup memory info
+    Serial.printf("Board: %s, LED data pin: GPIO %d\n", QLOCK_BOARD, LED_DATA_PIN);
     Serial.printf("Startup free heap: %d bytes\n", ESP.getFreeHeap());
     Serial.printf("Chip model: %s\n", ESP.getChipModel());
     Serial.printf("CPU frequency: %d MHz\n", ESP.getCpuFreqMHz());
@@ -84,10 +110,10 @@ void setup() {
             int statusLED = ledController.getMappingManager()->getSystemStatusLED();
             for (int i = 0; i < 3; i++) {
                 ledController.setPixel(statusLED, CRGB::Red);
-                FastLED.show();
+                ledController.show();
                 delay(400);
                 ledController.setPixel(statusLED, CRGB::Black);
-                FastLED.show();
+                ledController.show();
                 delay(400);
             }
             ledController.setStatusLEDsEnabled(true);
@@ -167,13 +193,6 @@ void setup() {
                         &debugModeEnabled, &debugHour, &debugMinute);
         webServer.setBirthdayManager(&birthdayManager);
         webServer.setCloudManager(&cloudManager);
-        
-        // Initial update check (show update mode during check)
-        if (autoUpdater.isUpdateAvailable()) {
-            ledController.showUpdateMode();
-            delay(2000);
-        }
-        autoUpdater.checkForUpdates();
         
         // Keep LEDs off until time is synced - clock display will start when time is synced
         ledController.setPattern(LEDPattern::OFF);
@@ -256,111 +275,9 @@ void loop() {
     webServer.handleClient();
     cloudManager.loop();
     
-    // Check for updates ONLY AFTER time sync is complete
-    static unsigned long lastUpdateCheck = 0;
-    static bool initialUpdateCheckDone = false;
-    static String lastVersionLogged = "";
-    
-    // Only start update checks after initial time sync is complete
-    if (timeManager.isTimeSynced() && !initialUpdateCheckDone) {
-        Serial.println("Time synced - starting initial update check...");
-        ledController.setUpdateStatusLED(1); // Blue breathing - checking for updates
-        
-        // Force the update check (ignore interval for initial check)
-        autoUpdater.checkForUpdates(true);
-        
-        // Get version information after check
-        String latestVersion = autoUpdater.getLatestVersion();
-        
-        // Always log version information after check
-        Serial.println("=================== UPDATE STATUS ===================");
-        Serial.printf("Current Version: %s\n", CURRENT_VERSION);
-        
-        if (latestVersion.length() > 0) {
-            Serial.printf("Latest Version: %s\n", latestVersion.c_str());
-            
-            if (autoUpdater.isUpdateAvailable()) {
-                Serial.println("Update Status: UPDATE AVAILABLE!");
-                ledController.setUpdateStatusLED(2); // Purple breathing - downloading update
-                
-                // Show update mode during update process
-                ledController.showUpdateMode();
-                
-                // Perform the update
-                bool updateSuccess = autoUpdater.performUpdate();
-                
-                if (updateSuccess) {
-                    ledController.setUpdateStatusLED(3); // Green flashing - update success
-                    Serial.println("Update completed successfully - device will restart");
-                } else {
-                    ledController.setUpdateStatusLED(4); // Red flashing - update error
-                    Serial.println("Update failed - continuing with current version");
-                }
-            } else {
-                Serial.println("Update Status: Already up to date");
-                ledController.setUpdateStatusLED(0); // Turn off update LED
-            }
-        } else {
-            Serial.println("Latest Version: Failed to retrieve version from GitHub");
-            Serial.println("Update Status: Check failed - network or API error");
-            ledController.setUpdateStatusLED(4); // Red flashing - update error
-        }
-        
-        Serial.println("====================================================");
-        
-        initialUpdateCheckDone = true;
-        lastUpdateCheck = millis(); // Reset timer for periodic checks
-    }
-    
-    // Periodic update checks every 60 seconds (only after initial sync)
-    if (timeManager.isTimeSynced() && initialUpdateCheckDone && 
-        (millis() - lastUpdateCheck > 60000)) {
-        lastUpdateCheck = millis();
-        
-        Serial.println("Starting periodic update check...");
-        ledController.setUpdateStatusLED(1); // Blue breathing - checking for updates
-        
-        // Perform the update check
-        autoUpdater.checkForUpdates();
-        
-        // Get version information after check
-        String latestVersion = autoUpdater.getLatestVersion();
-        
-        // Always log version information after check
-        Serial.println("=================== PERIODIC UPDATE CHECK ===================");
-        Serial.printf("Current Version: %s\n", CURRENT_VERSION);
-        
-        if (latestVersion.length() > 0) {
-            Serial.printf("Latest Version: %s\n", latestVersion.c_str());
-            
-            if (autoUpdater.isUpdateAvailable()) {
-                Serial.println("Update Status: UPDATE AVAILABLE!");
-                ledController.setUpdateStatusLED(2); // Purple breathing - downloading update
-                
-                // Show update mode during update process
-                ledController.showUpdateMode();
-                
-                // Perform the update
-                bool updateSuccess = autoUpdater.performUpdate();
-                
-                if (updateSuccess) {
-                    ledController.setUpdateStatusLED(3); // Green flashing - update success
-                    Serial.println("Update completed successfully - device will restart");
-                } else {
-                    ledController.setUpdateStatusLED(4); // Red flashing - update error
-                    Serial.println("Update failed - continuing with current version");
-                }
-            } else {
-                Serial.println("Update Status: Already up to date");
-                ledController.setUpdateStatusLED(0); // Turn off update LED
-            }
-        } else {
-            Serial.println("Latest Version: Failed to retrieve version from GitHub");
-            Serial.println("Update Status: Check failed - network or API error");
-            ledController.setUpdateStatusLED(4); // Red flashing - update error
-        }
-        
-        Serial.println("================================================================");
+    // Check for updates right after the first time sync, then once per UPDATE_CHECK_INTERVAL
+    if (timeManager.isTimeSynced() && autoUpdater.isCheckDue()) {
+        checkAndInstallUpdate();
     }
     
     // LED animations are now running in separate thread - no need for main loop updates
@@ -505,11 +422,11 @@ void loop() {
 
         if (currentCycle < 3) { // 3 flashes total
             if (shouldBeOn) {
-                ledController.setPixelThreadSafe(statusLED, CRGB::Red);
+                ledController.setPixel(statusLED, CRGB::Red);
             } else {
-                ledController.setPixelThreadSafe(statusLED, CRGB::Black);
+                ledController.setPixel(statusLED, CRGB::Black);
             }
-            ledController.showThreadSafe();
+            ledController.show();
 
             // Debug: Log which LED is flashing
             static unsigned long lastFlashDebug = 0;
@@ -522,8 +439,8 @@ void loop() {
             Serial.printf("Error flash sequence complete after %lu ms\n", elapsed);
             Serial.printf("NTP error flash: 3 red flashes on status LED %d completed\n", statusLED);
             errorFlashInProgress = false;
-            ledController.setPixelThreadSafe(statusLED, CRGB::Black);
-            ledController.showThreadSafe();
+            ledController.setPixel(statusLED, CRGB::Black);
+            ledController.show();
             ledController.setStatusLEDsEnabled(true);
             ledController.setTimeOTAStatusLED(4); // Back to orange breathing for retry
         }
