@@ -217,6 +217,7 @@ String WebServerManager::getStatusJSON() {
     json += "\"rssi\":" + String(WiFi.RSSI()) + ",";
     json += "\"uptime\":" + String(millis()) + ",";
     json += "\"free_heap\":" + String(ESP.getFreeHeap()) + ",";
+    json += "\"board\":\"" QLOCK_BOARD "\",";
     json += "\"chip_model\":\"" + String(ESP.getChipModel()) + "\",";
     json += "\"sdk_version\":\"" + String(ESP.getSdkVersion()) + "\",";
     json += "\"current_version\":\"" + String(CURRENT_VERSION) + "\",";

@@ -1,4 +1,5 @@
 #include "cloud_manager.h"
+#include "config.h"
 #include "led_controller.h"
 
 // Pairing timeout: 10 minutes
@@ -541,7 +542,7 @@ void CloudManager::publishStatus() {
         doc["pattern"] = "CLOCK_DISPLAY";
     }
 
-    doc["firmwareVersion"] = "1.0.0";
+    doc["firmwareVersion"] = CURRENT_VERSION;
     doc["uptime"] = millis() / 1000;
     doc["freeHeap"] = ESP.getFreeHeap();
     doc["rssi"] = WiFi.RSSI();

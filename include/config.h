@@ -24,8 +24,15 @@
 #define CURRENT_VERSION "1.1.0"    // Firmware version
 #define UPDATE_CHECK_INTERVAL 3600000 // Check every hour (in milliseconds)
 
+// Board: name and LED data pin come from the board profile in boards.ini
+#ifndef QLOCK_BOARD
+#error "QLOCK_BOARD is not set. Add ${env.build_flags} to the build_flags of your board in boards.ini"
+#endif
+#ifndef LED_DATA_PIN
+#error "LED_DATA_PIN is not set. Add '-D LED_DATA_PIN=<gpio>' to your board in boards.ini"
+#endif
+
 // LED Configuration for WS2812 LEDs - Configurable via web interface
-#define LED_DATA_PIN 2        // GPIO pin for LED data (ESP32-C3 compatible)
 #define LED_BRIGHTNESS 128    // Default brightness (0-255, 50% brightness)
 #define LED_ANIMATION_SPEED 50 // Default animation speed (0-255)
 // NOTE: LED count is determined by the selected mapping, not configured here

@@ -1,10 +1,28 @@
 #include "led_controller.h"
 
+namespace {
+// Holds the LED mutex for the current scope
+class LedLock {
+public:
+    explicit LedLock(SemaphoreHandle_t m) : mutex(m) {
+        if (mutex) xSemaphoreTakeRecursive(mutex, portMAX_DELAY);
+    }
+    ~LedLock() {
+        if (mutex) xSemaphoreGiveRecursive(mutex);
+    }
+    LedLock(const LedLock&) = delete;
+    LedLock& operator=(const LedLock&) = delete;
+
+private:
+    SemaphoreHandle_t mutex;
+};
+}
+
 LEDController::LEDController() :
+    strip(nullptr),
     leds(nullptr),
     ledStates(nullptr),
     numLeds(0),
-    dataPin(0),
     brightness(128),
     speed(50),
     currentPattern(LEDPattern::OFF),
@@ -30,13 +48,11 @@ LEDController::LEDController() :
     showBirthdayNow(false) {
 }
 
-void LEDController::begin(int pin, int numLedsCount, int brightnessValue) {
+void LEDController::begin(int brightnessValue) {
     // Initialize preferences
     preferences.begin("led_config", false);
     
     // Load saved settings or use defaults
-    dataPin = preferences.getInt("data_pin", pin);
-    numLeds = preferences.getInt("num_leds", numLedsCount);
     brightness = preferences.getUChar("brightness", brightnessValue);
     speed = preferences.getUChar("speed", 50);
     
@@ -48,30 +64,15 @@ void LEDController::begin(int pin, int numLedsCount, int brightnessValue) {
         savedColor & 0xFF           // Blue
     );
     
-    Serial.println("LED Controller settings loaded:");
-    Serial.printf("- Data Pin: %d\n", dataPin);
-    Serial.printf("- Num LEDs: %d\n", numLeds);
-    Serial.printf("- Brightness: %d\n", brightness);
-    Serial.printf("- Speed: %d\n", speed);
-    
-    // Allocate LED arrays
-    leds = new CRGB[numLeds];
-    ledStates = new bool[numLeds];
-    
-    // Initialize ledStates array to all false
-    Serial.println("DEBUG: Initializing ledStates array to all false...");
-    for (int i = 0; i < numLeds; i++) {
-        ledStates[i] = false;
-    }
-    Serial.printf("DEBUG: ledStates array initialized - all %d LEDs set to false\n", numLeds);
-    
-    // Initialize mapping manager
-    Serial.println("DEBUG: Initializing LED mapping manager...");
+    // The mapping decides how many LEDs there are
     mappingManager.begin();
-    Serial.println("DEBUG: LED mapping manager initialization complete");
+    numLeds = mappingManager.getCurrentMappingLEDCount();
+    leds = new CRGB[numLeds];
+    ledStates = new bool[numLeds]();
     
-    // Initialize FastLED with GRB color order (correct for your WS2812 strips)
-    FastLED.addLeds<WS2812, 0, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
+    // GRB color order (correct for WS2812 strips)
+    strip = &FastLED.addLeds<WS2812, LED_DATA_PIN, GRB>(leds, numLeds);
+    strip->setCorrection(TypicalLEDStrip);
     FastLED.setBrightness(brightness);
     
     // Clear all LEDs initially
@@ -79,44 +80,40 @@ void LEDController::begin(int pin, int numLedsCount, int brightnessValue) {
     FastLED.show();
     
     // Enable FreeRTOS threading for non-blocking LED animations
-    ledMutex = xSemaphoreCreateMutex();
+    ledMutex = xSemaphoreCreateRecursiveMutex();
     if (ledMutex == nullptr) {
-        Serial.println("LED Controller: Failed to create mutex, falling back to main loop");
-        taskRunning = false;
-        ledTaskHandle = nullptr;
+        Serial.println("LED Controller: Failed to create mutex, animations disabled");
     } else {
         taskRunning = true;
-        // Create LED task on core 0 (app core) with high priority
+        // Same core as the main loop: core 1 on dual-core chips, away from the WiFi
+        // stack on core 0 that would disturb the LED timing. Single-core chips use 0.
         BaseType_t result = xTaskCreatePinnedToCore(
             ledTaskFunction,     // Task function
             "LEDController",     // Task name
             4096,                // Stack size (4KB)
             this,                // Task parameter (this instance)
-            2,                   // Priority (high)
+            2,                   // Priority (above the main loop)
             &ledTaskHandle,      // Task handle
-            0                    // Core 0 (app core, core 1 is protocol core)
+            ARDUINO_RUNNING_CORE
         );
         
-        if (result == pdPASS) {
-            Serial.println("LED Controller: Threading enabled - animations will run independently");
-        } else {
-            Serial.println("LED Controller: Failed to create task, falling back to main loop");
+        if (result != pdPASS) {
+            Serial.println("LED Controller: Failed to create task, animations disabled");
             taskRunning = false;
-            vSemaphoreDelete(ledMutex);
-            ledMutex = nullptr;
             ledTaskHandle = nullptr;
         }
     }
     
     Serial.println("LED Controller initialized:");
-    Serial.printf("- Pin: %d\n", dataPin);
+    Serial.printf("- Pin: %d\n", LED_DATA_PIN);
     Serial.printf("- LEDs: %d\n", numLeds);
     Serial.printf("- Brightness: %d\n", brightness);
     Serial.printf("- Mapping: %s\n", mappingManager.getCurrentMappingName());
-    Serial.printf("- LED Task: %s\n", taskRunning ? "Running on separate thread (Core 0)" : "Using main loop updates");
+    Serial.printf("- LED Task: %s\n", taskRunning ? "Running" : "Not running");
 }
 
 void LEDController::update() {
+    LedLock lock(ledMutex);
     unsigned long now = millis();
     
     // Update animation based on speed setting (higher speed = faster animation)
@@ -170,6 +167,7 @@ void LEDController::update() {
 }
 
 void LEDController::setPattern(LEDPattern pattern) {
+    LedLock lock(ledMutex);
     if (currentPattern != pattern) {
         Serial.printf("DEBUG: setPattern called - changing from %d to %d\n", (int)currentPattern, (int)pattern);
         
@@ -223,6 +221,7 @@ void LEDController::setPattern(LEDPattern pattern) {
 }
 
 void LEDController::setSolidColor(CRGB color) {
+    LedLock lock(ledMutex);
     Serial.printf("DEBUG: setSolidColor called with RGB(%d, %d, %d)\n", color.r, color.g, color.b);
     solidColor = color;
     Serial.printf("DEBUG: Current pattern is: %d\n", (int)currentPattern);
@@ -237,6 +236,7 @@ void LEDController::setSolidColor(CRGB color) {
 }
 
 void LEDController::setBrightness(uint8_t brightnessValue) {
+    LedLock lock(ledMutex);
     brightness = brightnessValue;
     FastLED.setBrightness(brightness);
     FastLED.show();
@@ -251,6 +251,7 @@ void LEDController::showTime(int hours, int minutes) {
 }
 
 void LEDController::showTime(int hours, int minutes, int weekday) {
+    LedLock lock(ledMutex);
     // Serial.printf("DEBUG: showTime called - %02d:%02d, weekday %d\n", hours, minutes, weekday);
 
     setPattern(LEDPattern::CLOCK_DISPLAY);
@@ -290,6 +291,7 @@ void LEDController::showTime(int hours, int minutes, int weekday) {
 }
 
 void LEDController::showBirthdayOnly() {
+    LedLock lock(ledMutex);
     Serial.println("DEBUG: showBirthdayOnly called");
 
     setPattern(LEDPattern::CLOCK_DISPLAY);
@@ -311,6 +313,7 @@ void LEDController::showBirthdayOnly() {
 }
 
 void LEDController::showBirthdayOverlay(int hours, int minutes, int weekday) {
+    LedLock lock(ledMutex);
     Serial.printf("DEBUG: showBirthdayOverlay called - %02d:%02d\n", hours, minutes);
 
     setPattern(LEDPattern::CLOCK_DISPLAY);
@@ -354,6 +357,7 @@ void LEDController::showUpdateMode() {
 }
 
 void LEDController::showWiFiConnecting() {
+    LedLock lock(ledMutex);
     // Pulsing blue pattern
     clear();
     for (int i = 0; i < numLeds; i += 4) {
@@ -369,59 +373,42 @@ void LEDController::showStartupAnimation() {
 void LEDController::showError() {
     // Flashing red pattern
     fill(CRGB::Red);
-    FastLED.show();
+    show();
     delay(200);
     clear();
-    FastLED.show();
+    show();
     delay(200);
 }
 
 void LEDController::clear() {
+    LedLock lock(ledMutex);
     // Clear all LEDs - status LEDs will be restored in update()
     fill_solid(leds, numLeds, CRGB::Black);
 }
 
 void LEDController::fill(CRGB color) {
+    LedLock lock(ledMutex);
     fill_solid(leds, numLeds, color);
 }
 
 void LEDController::setPixel(int index, CRGB color) {
+    LedLock lock(ledMutex);
     if (index >= 0 && index < numLeds) {
         leds[index] = color;
     }
 }
 
 CRGB LEDController::getPixel(int index) {
+    LedLock lock(ledMutex);
     if (index >= 0 && index < numLeds) {
         return leds[index];
     }
     return CRGB::Black;
 }
 
-void LEDController::setPixelThreadSafe(int index, CRGB color) {
-    if (taskRunning && ledMutex != nullptr) {
-        // Take mutex before accessing LED data
-        if (xSemaphoreTake(ledMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-            setPixel(index, color);
-            xSemaphoreGive(ledMutex);
-        }
-    } else {
-        // No threading, direct access
-        setPixel(index, color);
-    }
-}
-
-void LEDController::showThreadSafe() {
-    if (taskRunning && ledMutex != nullptr) {
-        // Take mutex before updating display
-        if (xSemaphoreTake(ledMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-            FastLED.show();
-            xSemaphoreGive(ledMutex);
-        }
-    } else {
-        // No threading, direct access
-        FastLED.show();
-    }
+void LEDController::show() {
+    LedLock lock(ledMutex);
+    FastLED.show();
 }
 
 // Private animation implementations
@@ -533,14 +520,8 @@ void LEDController::ledTaskLoop() {
     const TickType_t xDelay = pdMS_TO_TICKS(20); // 50 FPS update rate
     
     while (taskRunning) {
-        // Take mutex before accessing LED data
-        if (xSemaphoreTake(ledMutex, portMAX_DELAY) == pdTRUE) {
-            // Update LED patterns and animations
-            update();
-            
-            // Release mutex
-            xSemaphoreGive(ledMutex);
-        }
+        // Update LED patterns and animations
+        update();
         
         // Delay for smooth animation timing
         vTaskDelay(xDelay);
@@ -552,38 +533,6 @@ void LEDController::ledTaskLoop() {
 
 
 // Configuration management functions
-void LEDController::loadSettings() {
-    if (!preferences.begin("led_config", true)) {
-        Serial.println("Failed to open LED preferences");
-        return;
-    }
-    
-    // Load all settings
-    int newDataPin = preferences.getInt("data_pin", dataPin);
-    int newNumLeds = preferences.getInt("num_leds", numLeds);
-    uint8_t newBrightness = preferences.getUChar("brightness", brightness);
-    uint8_t newSpeed = preferences.getUChar("speed", speed);
-    
-    // Load saved color (default to neutral warm white)
-    uint32_t savedColor = preferences.getUInt("solid_color", 0xFFDCB4);  // RGB(255, 220, 180)
-    CRGB newSolidColor = CRGB(
-        (savedColor >> 16) & 0xFF,  // Red
-        (savedColor >> 8) & 0xFF,   // Green
-        savedColor & 0xFF           // Blue
-    );
-    
-    preferences.end();
-    
-    // Apply loaded settings
-    setDataPin(newDataPin);
-    setNumLeds(newNumLeds);
-    setBrightness(newBrightness);
-    setSpeed(newSpeed);
-    setSolidColor(newSolidColor);
-    
-    Serial.println("LED settings loaded from NVS");
-}
-
 void LEDController::saveSettings() {
     preferences.end(); // Ensure any previous session is closed
     if (!preferences.begin("led_config", false)) {
@@ -592,8 +541,6 @@ void LEDController::saveSettings() {
     }
     
     // Save all current settings
-    preferences.putInt("data_pin", dataPin);
-    preferences.putInt("num_leds", numLeds);
     preferences.putUChar("brightness", brightness);
     preferences.putUChar("speed", speed);
     
@@ -609,41 +556,36 @@ void LEDController::saveSettings() {
 }
 
 void LEDController::setNumLeds(int count) {
-    if (count != numLeds && count > 0 && count <= 500) { // Reasonable limits
-        // Reallocate LED array
-        if (leds) {
-            delete[] leds;
-        }
-        
-        numLeds = count;
-        leds = new CRGB[numLeds];
-        
-        // Reinitialize FastLED with new count
-        FastLED.clear();
-        FastLED.addLeds<WS2812, 0, GRB>(leds, numLeds).setCorrection(TypicalLEDStrip);
-        FastLED.setBrightness(brightness);
-        
-        clear();
-        FastLED.show();
-        
-        Serial.printf("LED count changed to: %d\n", numLeds);
-        saveSettings();
+    if (count == numLeds || count <= 0 || count > 500) { // Reasonable limits
+        return;
     }
-}
-
-void LEDController::setDataPin(int pin) {
-    if (pin != dataPin && pin >= 0 && pin < 40) { // ESP32 GPIO limits
-        dataPin = pin;
-        
-        // Note: Changing data pin requires restart to take effect
-        // FastLED doesn't support dynamic pin changes
-        Serial.printf("LED data pin changed to: %d (restart required)\n", dataPin);
-        saveSettings();
-    }
+    
+    LedLock lock(ledMutex);
+    
+    // Switch everything off first, a shorter strip would leave the rest lit
+    clear();
+    FastLED.show();
+    
+    // Both arrays must match the LED count, and FastLED must let go of the old one
+    // before it is freed
+    CRGB* oldLeds = leds;
+    bool* oldStates = ledStates;
+    leds = new CRGB[count];
+    ledStates = new bool[count]();
+    numLeds = count;
+    strip->setLeds(leds, numLeds);
+    delete[] oldLeds;
+    delete[] oldStates;
+    
+    clear();
+    FastLED.show();
+    
+    Serial.printf("LED count changed to: %d\n", numLeds);
 }
 
 // Mapping management functions
 void LEDController::setMapping(MappingType type) {
+    LedLock lock(ledMutex);
     mappingManager.loadMapping(type);
     mappingManager.saveCurrentMapping();
     
@@ -657,6 +599,7 @@ void LEDController::setMapping(MappingType type) {
 }
 
 void LEDController::setCustomMapping(const char* mappingId) {
+    LedLock lock(ledMutex);
     mappingManager.setCustomMapping(mappingId);
     mappingManager.saveCurrentMapping();
     

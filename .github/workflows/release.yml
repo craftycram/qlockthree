@@ -16,6 +16,8 @@ on:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version }}
     
     steps:
     - name: Checkout code
@@ -26,139 +28,36 @@ jobs:
       with:
         python-version: '3.11'
         
-    - name: Install PlatformIO and tools
-      run: |
-        python -m pip install --upgrade pip
-        pip install platformio esptool
+    - name: Install PlatformIO
+      run: pip install platformio
         
     - name: Update version in config
       run: |
-        # Update the version in config.h (correct format is #define)
-        sed -i 's/#define CURRENT_VERSION ".*"/#define CURRENT_VERSION "${{ github.event.inputs.version }}"/' include/config.h
-        echo "Updated version to ${{ github.event.inputs.version }} in include/config.h"
+        sed -i "s/#define CURRENT_VERSION \".*\"/#define CURRENT_VERSION \"$VERSION\"/" include/config.h
         grep "CURRENT_VERSION" include/config.h
         
-    - name: Build firmware
-      run: |
-        pio run --environment esp32-c3-devkitc-02
-        
-    - name: Prepare release artifacts
-      run: |
-        mkdir -p release
-        cp .pio/build/esp32-c3-devkitc-02/firmware.bin release/qlockthree-esp32c3-${{ github.event.inputs.version }}.bin
-        cp .pio/build/esp32-c3-devkitc-02/bootloader.bin release/bootloader.bin
-        cp .pio/build/esp32-c3-devkitc-02/partitions.bin release/partitions.bin
-        
-        # Create combined firmware
-        python -m esptool --chip esp32c3 merge_bin -o release/qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin \
-          0x0 release/bootloader.bin \
-          0x8000 release/partitions.bin \
-          0x10000 release/qlockthree-esp32c3-${{ github.event.inputs.version }}.bin
-        
-        # Create checksums
-        cd release
-        sha256sum *.bin > checksums.txt
-        
-        # Create build info
-        cat > build-info.json << EOF
-        {
-          "version": "${{ github.event.inputs.version }}",
-          "build_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-          "git_sha": "${{ github.sha }}",
-          "git_ref": "${{ github.ref }}",
-          "chip": "ESP32-C3",
-          "board": "esp32-c3-devkitc-02",
-          "prerelease": ${{ github.event.inputs.prerelease }}
-        }
-        EOF
+    - name: Build firmware for all boards
+      run: scripts/build.sh release
         
     - name: Commit version update
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
         git add include/config.h
-        git commit -m "chore: bump version to ${{ github.event.inputs.version }}" || exit 0
-        git tag v${{ github.event.inputs.version }}
-        git push origin HEAD:${{ github.ref_name }}
-        git push origin v${{ github.event.inputs.version }}
+        git diff --cached --quiet || git commit -m "chore: bump version to $VERSION"
+        git tag "v$VERSION"
+        git push origin "HEAD:${{ github.ref_name }}"
+        git push origin "v$VERSION"
         
     - name: Create GitHub Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: v${{ github.event.inputs.version }}
         name: qlockthree v${{ github.event.inputs.version }}
+        # Keep this short: clocks load the release description when they look for updates
         body: |
-          ## qlockthree Firmware v${{ github.event.inputs.version }}
-          
-          ### 🎯 Quick Start
-          1. **For new devices:** Flash `qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin`
-          2. **For updates:** Use `qlockthree-esp32c3-${{ github.event.inputs.version }}.bin` (OTA compatible)
-          3. **Auto-update:** Devices will detect and install this version automatically
-          
-          ### 📦 Files
-          | File | Purpose | Size |
-          |------|---------|------|
-          | `qlockthree-esp32c3-${{ github.event.inputs.version }}.bin` | Main firmware for OTA updates | ![Size](https://img.shields.io/github/size/your-username/qlockthree/qlockthree-esp32c3-${{ github.event.inputs.version }}.bin) |
-          | `qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin` | Complete firmware with bootloader | ![Size](https://img.shields.io/github/size/your-username/qlockthree/qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin) |
-          | `checksums.txt` | SHA256 checksums for verification | - |
-          | `build-info.json` | Build metadata | - |
-          
-          ### 🔧 Installation
-          
-          #### Via OTA (Recommended for updates)
-          - Device will auto-detect if auto-updates are enabled
-          - Or visit device web interface → "Check for Updates" → "Install Update"
-          
-          #### Via USB/Serial
-          ```bash
-          # Complete firmware (first time or recovery)
-          esptool.py --chip esp32c3 --port /dev/ttyUSB0 write_flash 0x0 qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin
-          
-          # Main firmware only (if bootloader already present)
-          esptool.py --chip esp32c3 --port /dev/ttyUSB0 write_flash 0x10000 qlockthree-esp32c3-${{ github.event.inputs.version }}.bin
-          ```
-          
-          #### Via PlatformIO
-          ```bash
-          git checkout v${{ github.event.inputs.version }}
-          pio run --target upload
-          ```
-          
-          ### ⚙️ Features in this Version
-          - ✅ WiFi Configuration Portal (captive portal setup)
-          - ✅ Over-The-Air (OTA) Updates 
-          - ✅ Automatic Updates from GitHub Releases
-          - ✅ Web Interface with device management
-          - ✅ mDNS support (qlockthree.local)
-          - ✅ Persistent WiFi credential storage
-          - ✅ JSON API for status and control
-          
-          ### 📊 Build Information
-          - **Build Date:** $(date -u '+%Y-%m-%d %H:%M:%S') UTC
-          - **Git SHA:** `${{ github.sha }}`
-          - **Target Hardware:** ESP32-C3 DevKit-02
-          - **Compiler:** PlatformIO with ESP-IDF framework
-          - **Pre-release:** ${{ github.event.inputs.prerelease }}
-          
-          ### 🔗 Useful Links
-          - [Setup Documentation](README.md)
-          - [WiFi Configuration Guide](README.md#wifi-configuration-options)
-          - [OTA Update Guide](README.md#automatic-updates)
-          - [Troubleshooting](README.md#troubleshooting)
-          
-          ### ✅ Checksum Verification
-          Download `checksums.txt` to verify firmware integrity:
-          ```bash
-          sha256sum -c checksums.txt
-          ```
-        files: |
-          release/qlockthree-esp32c3-${{ github.event.inputs.version }}.bin
-          release/qlockthree-esp32c3-${{ github.event.inputs.version }}-complete.bin
-          release/bootloader.bin
-          release/partitions.bin
-          release/checksums.txt
-          release/build-info.json
-        draft: false
+          Clocks install this version on their own. For a new board, see [First flash](https://github.com/${{ github.repository }}#flash-a-release-without-building-it).
+        files: release/*
         prerelease: ${{ github.event.inputs.prerelease }}
         generate_release_notes: true
       env:

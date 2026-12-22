@@ -3,6 +3,7 @@
 
 #include <FastLED.h>
 #include <Preferences.h>
+#include "config.h"
 #include "led_mapping_manager.h"
 #include "birthday_manager.h"
 #include <freertos/FreeRTOS.h>
@@ -21,10 +22,12 @@ enum class LEDPattern {
     STARTUP_ANIMATION
 };
 
+// All public methods lock the LED data themselves: the animation task and the main
+// loop both draw, and on dual-core chips (ESP32, ESP32-S3) they can run in parallel.
 class LEDController {
 public:
     LEDController();
-    void begin(int pin, int numLeds, int brightness = 128);
+    void begin(int brightness = 128); // LED pin: board profile, LED count: selected mapping
     void update();
     
     // Pattern control
@@ -66,33 +69,28 @@ public:
     void fill(CRGB color);
     void setPixel(int index, CRGB color);
     CRGB getPixel(int index);
-    
-    // Thread-safe utility functions
-    void setPixelThreadSafe(int index, CRGB color);
-    void showThreadSafe();
+    void show();
     
     // Configuration management
-    void loadSettings();
     void saveSettings();
     void setNumLeds(int count);
-    void setDataPin(int pin);
     
     // Status getters
     LEDPattern getCurrentPattern() const { return currentPattern; }
     uint8_t getBrightness() const { return brightness; }
     uint8_t getSpeed() const { return speed; }
     int getNumLeds() const { return numLeds; }
-    int getDataPin() const { return dataPin; }
+    int getDataPin() const { return LED_DATA_PIN; }
     CRGB getSolidColor() const { return solidColor; }
 
 private:
     Preferences preferences;
     LEDMappingManager mappingManager;
     BirthdayManager* birthdayManager;
+    CLEDController* strip; // FastLED's output for the LED strip
     CRGB* leds;
     bool* ledStates; // State array for mapping calculations
     int numLeds;
-    int dataPin;
     uint8_t brightness;
     uint8_t speed;
     LEDPattern currentPattern;
@@ -123,7 +121,7 @@ private:
     
     // FreeRTOS task management
     TaskHandle_t ledTaskHandle;
-    SemaphoreHandle_t ledMutex;
+    SemaphoreHandle_t ledMutex; // Recursive: locked methods may call each other
     bool taskRunning;
     
     // Static task function
